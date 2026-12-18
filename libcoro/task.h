@@ -123,7 +123,7 @@ class promise : public promise_base {
       } else {
         // notes: 这里返回的是const return_type&&, 将其转换为 const return_type&&,
         // 目的是为了“强制触发拷贝构造”，同时保持表达式的右值属性。
-        return static_cast<const return_type&&>(*std::get<store_type>(ret_));
+        return static_cast<const return_type&&>(std::get<store_type>(ret_));
       }
     }
   }
