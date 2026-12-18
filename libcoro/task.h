@@ -46,8 +46,7 @@ class promise : public promise_base {
  public:
   static constexpr bool is_ref = std::is_reference_v<return_type>;
   using store_type =
-      std::conditional_t<is_ref, std::remove_reference_t<return_type>*,
-                         std::remove_const_t<return_type>>;
+      std::conditional_t<is_ref, std::remove_reference_t<return_type>*, std::remove_const_t<return_type>>;
   using coroutine_handle = std::coroutine_handle<promise<return_type>>;
 
   promise() noexcept = default;
@@ -59,8 +58,7 @@ class promise : public promise_base {
 
   template <typename value_type>
     requires((is_ref and std::is_constructible_v<return_type, value_type &&>) or
-             (not is_ref and
-              std::is_constructible_v<store_type, value_type &&>))
+             (not is_ref and std::is_constructible_v<store_type, value_type &&>))
   void return_value(value_type&& val) {
     if constexpr (is_ref) {
       return_type ref = static_cast<value_type&&>(val);
@@ -82,9 +80,7 @@ class promise : public promise_base {
 
   task<return_type> get_return_object();
 
-  void unhandled_exception() {
-    ret_.template emplace<std::exception_ptr>(std::current_exception());
-  }
+  void unhandled_exception() { ret_.template emplace<std::exception_ptr>(std::current_exception()); }
 
   decltype(auto) result() & {
     if (auto exp = std::get_if<std::exception_ptr>(&ret_)) {
@@ -107,8 +103,7 @@ class promise : public promise_base {
       throw std::runtime_error("No value");
     } else {
       if constexpr (is_ref) {
-        return static_cast<std::add_const_t<return_type>>(
-            *std::get<store_type>(ret_));
+        return static_cast<std::add_const_t<return_type>>(*std::get<store_type>(ret_));
       } else {
         return static_cast<const return_type&>(std::get<store_type>(ret_));
       }
@@ -126,6 +121,8 @@ class promise : public promise_base {
       } else if (std::is_move_constructible_v<return_type>) {
         return std::move(std::get<store_type>(ret_));
       } else {
+        // notes: 这里返回的是const return_type&&, 将其转换为 const return_type&&,
+        // 目的是为了“强制触发拷贝构造”，同时保持表达式的右值属性。
         return static_cast<const return_type&&>(*std::get<store_type>(ret_));
       }
     }
@@ -184,9 +181,7 @@ class [[nodiscard]] task {
     return *this;
   }
 
-  bool is_ready() const noexcept {
-    return handle_ == nullptr || handle_.done();
-  }
+  bool is_ready() const noexcept { return handle_ == nullptr || handle_.done(); }
 
   bool resume() {
     if (handle_) {
@@ -205,20 +200,20 @@ class [[nodiscard]] task {
     }
   };
 
+  // notes: 这里co_await表达式，选择了const& 以及const &&两种重载方式，原因是：
+  // 1. const性: 这里只是获取对应的awaiter，没有修改操作，因此用const修饰
+  // 2. & and &&: 表示的是表达式的值语义，const& 可以绑定& and const&; const&& 可以绑定&& and const&&
+  // 覆盖了所有的情况。
   auto operator co_await() const& {
     struct awaiter : awaiter_base {
-      decltype(auto) await_resume() {
-        return awaiter_base::self.promise().result();
-      }
+      decltype(auto) await_resume() { return awaiter_base::self.promise().result(); }
     };
     return awaiter{handle_};
   }
 
   auto operator co_await() const&& {
     struct awaiter : awaiter_base {
-      decltype(auto) await_resume() {
-        return std::move(awaiter_base::self.promise()).result();
-      }
+      decltype(auto) await_resume() { return std::move(awaiter_base::self.promise()).result(); }
     };
 
     return awaiter{handle_};
@@ -243,8 +238,6 @@ inline task<return_value> promise<return_value>::get_return_object() {
   return task{coroutine_handle::from_promise(*this)};
 }
 
-inline task<> promise<void>::get_return_object() {
-  return task{coroutine_handle::from_promise(*this)};
-}
+inline task<> promise<void>::get_return_object() { return task{coroutine_handle::from_promise(*this)}; }
 
 }  // namespace internal
