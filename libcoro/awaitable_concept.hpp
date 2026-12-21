@@ -23,10 +23,9 @@ concept member_co_await_awaitable = requires(type t) {
 };
 
 template <typename type>
-concept global_co_await_awaitable =
-    requires(type t) {
-      { operator co_await(t) } -> awaiter;
-    }
+concept global_co_await_awaitable = requires(type t) {
+  { operator co_await(t) } -> awaiter;
+};
 
 template <typename type>
 concept awaitable = member_co_await_awaitable<type> or global_co_await_awaitable<type> or awaiter<type>;
@@ -50,7 +49,7 @@ template <typename type>
 concept awaitable_void =
     member_co_await_awaitable_void<type> or global_co_await_awaitable_void<type> or awaiter_void<type>;
 
-template <awaitable awaiable>
+template <awaitable awaitable>
 static auto get_awaiter(awaitable&& val) {
   if constexpr (member_co_await_awaitable<awaitable>) {
     return std::forward<awaitable>(val).operator co_await(val);

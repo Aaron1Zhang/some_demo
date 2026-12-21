@@ -31,7 +31,7 @@ class sync_wait_event {
 
   void wait() noexcept {
     std::unique_lock lk(mutex_);
-    cond_.wait(lk, [this] { set_.load() == true; });
+    cond_.wait(lk, [this] { return set_.load() == true; });
   }
 
  private:
@@ -54,7 +54,7 @@ template <typename return_type>
 class sync_wait_promise : public sync_wait_promise_base {
  public:
   sync_wait_promise() = default;
-  ~sync_await_promise() = default;
+  ~sync_wait_promise() = default;
   sync_wait_promise(const sync_wait_promise&) = delete;
   sync_wait_promise& operator=(const sync_wait_promise&) = delete;
   sync_wait_promise(sync_wait_promise&&) = delete;
@@ -71,9 +71,9 @@ class sync_wait_promise : public sync_wait_promise_base {
   decltype(auto) return_value(val&& value) {
     if constexpr (is_ref) {
       return_type ref = static_cast<val&&>(value);  // std::forward
-      val_.template emplace<store_type>(std::addressof(ref));
+      ret_.template emplace<store_type>(std::addressof(ref));
     } else {
-      val_.template emplace<store_type>(std::forward<val>(value));
+      ret_.template emplace<store_type>(std::forward<val>(value));
     }
   }
 
@@ -81,46 +81,46 @@ class sync_wait_promise : public sync_wait_promise_base {
     requires(not is_ref)
   {
     if constexpr (std::is_move_constructible_v<store_type>) {
-      val_.template emplace<store_type>(std::move(value));
+      ret_.template emplace<store_type>(std::move(value));
     } else {
-      val_.template emplace<store_type>(val);
+      ret_.template emplace<store_type>(value);
     }
   }
   void unhandled_exception() { ret_.template emplace<std::exception_ptr>(std::current_exception()); }
 
   decltype(auto) result() & {
     if (std::holds_alternative<std::monostate>(ret_)) {
-      throw std::runtime_exception("No value");
+      throw std::runtime_error("No value");
     } else if (std::holds_alternative<std::exception_ptr>(ret_)) {
-      std::rethrow_exception(std::get<exception_ptr>(ret_));
+      std::rethrow_exception(std::get<std::exception_ptr>(ret_));
     } else {
       if constexpr (is_ref) {
-        return static_cast<return_type>(*std::get<store_type>(ret_) >);
+        return static_cast<return_type>(*std::get<store_type>(ret_));
       } else {
-        return static_cast<return_type&>(<std::get<store_type>(ret_)>);
+        return static_cast<return_type&>(std::get<store_type>(ret_));
       }
     }
   }
 
   decltype(auto) result() const& {
     if (std::holds_alternative<std::monostate>(ret_)) {
-      throw std::runtime_exception("No value");
+      throw std::runtime_error("No value");
     } else if (std::holds_alternative<std::exception_ptr>(ret_)) {
-      std::rethrow_exception(std::get<exception_ptr>(ret_));
+      std::rethrow_exception(std::get<std::exception_ptr>(ret_));
     } else {
       if constexpr (is_ref) {
         return static_cast<std::add_const_t<return_type>>(*std::get<store_type>(ret_));
       } else {
-        return static_cast<const return_type&>(<std::get<store_type>(ret_)>);
+        return static_cast<const return_type&>(std::get<store_type>(ret_));
       }
     }
   }
 
   decltype(auto) result() && {
     if (std::holds_alternative<std::monostate>(ret_)) {
-      throw std::runtime_exception("No value");
+      throw std::runtime_error("No value");
     } else if (std::holds_alternative<std::exception_ptr>(ret_)) {
-      std::rethrow_exception(std::get<exception_ptr>(ret_));
+      std::rethrow_exception(std::get<std::exception_ptr>(ret_));
     } else {
       // 这里返回的是引用，并不考虑reuslt的右值引用特性，原因是返回对象的生命周期不一定是task来控制，比如它可能是static类型的变量
       if constexpr (is_ref) {
@@ -143,14 +143,14 @@ class sync_wait_promise : public sync_wait_promise_base {
   auto final_suspend() {
     struct final_awaiter {
       bool await_ready() noexcept { return false; }
-      auto await_suspend(coro_handle self) noexcept { self.promise().event_.set(); }
+      auto await_suspend(coro_handle self) noexcept { self.promise().event_->set(); }
       void await_resume() noexcept {}
     };
     return final_awaiter{};
   }
 
  private:
-  std::variant<std::monostate, std::exception_ptr, store_value> ret_;
+  std::variant<std::monostate, std::exception_ptr, store_type> ret_;
 };
 
 template <>
@@ -172,10 +172,15 @@ class sync_wait_promise<void> : public sync_wait_promise_base {
   }
   auto get_return_object() { return coro_handle::from_promise(*this); }
 
+  void start(sync_wait_event& event) {
+    event_ = &event;
+    coro_handle::from_promise(*this).resume();
+  }
+
   auto final_suspend() {
     struct final_awaiter {
       bool await_ready() { return false; }
-      auto await_suspend(coro_handle self) { self.promise().event_.set(); }
+      auto await_suspend(coro_handle self) { self.promise().event_->set(); }
       void await_resume() {}
     };
     return final_awaiter{};
@@ -189,8 +194,9 @@ template <typename return_type>
 class sync_wait_task {
  public:
   using promise_type = sync_wait_promise<return_type>;
+  using coro_handle = std::coroutine_handle<promise_type>;
 
-  sync_wait_task(std::coroutine_handle<promise_type> handle) : coro_handle_ {}
+  sync_wait_task(coro_handle handle) : coro_handle_{handle} {}
   ~sync_wait_task() {
     if (coro_handle_) {
       coro_handle_.destroy();
@@ -208,6 +214,44 @@ class sync_wait_task {
     return *this;
   }
 
+  promise_type& promise() & { return coro_handle_.promise(); }
+  const promise_type& promise() const& { return coro_handle_.promise(); }
+  promise_type&& promise() && { return std::move(coro_handle_.promise()); }
+
  private:
-  std::coroutine_handle<promise_type> coro_handle_;
+  coro_handle coro_handle_;
 };
+
+template <concepts::awaitable awaitable_type,
+          typename return_type = concepts::awaitable_traits<awaitable_type>::awaiter_return_type>
+static sync_wait_task<return_type> make_sync_wait_task(awaitable_type&& a) __attribute__((used));
+
+template <concepts::awaitable awaitable_type, typename return_type>
+static sync_wait_task<return_type> make_sync_wait_task(awaitable_type&& a) {
+  if constexpr (std::is_void_v<return_type>) {
+    co_await std::forward<awaitable_type>(a);
+    co_return;
+  } else {
+    co_return co_await std::forward<awaitable_type>(a);
+  }
+}
+
+template <concepts::awaitable awaitable_type,
+          typename return_type = typename concepts::awaitable_traits<awaitable_type>::awaiter_return_type>
+auto sync_wait(awaitable_type&& a) -> return_type {
+  sync_wait_event e{};
+  auto task = make_sync_wait_task(std::forward<awaitable_type>(a));
+  task.promise().start(e);
+  e.wait();
+
+  if constexpr (std::is_void_v<return_type>) {
+    task.promise().result();
+    return;
+  } else if constexpr (std::is_reference_v<return_type>) {
+    return task.promise().result();
+  } else if constexpr (std::is_move_constructible_v<std::remove_const_t<return_type>>) {
+    return std::move(task).promise().result();
+  } else {
+    return task.promise().result();
+  }
+}
