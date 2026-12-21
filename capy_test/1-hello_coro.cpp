@@ -14,6 +14,19 @@ capy::task<void> greet() {
   std::cout << "The answer is " << n << "\n";
 }
 
+capy::task<std::string> hello(std::string str) { co_return "hello, " + str; }
+
+// int main() {
+//   capy::thread_pool pool;
+//   capy::run_async(pool.get_executor(),
+//                   [](std::string fi) { std::cout << "final str: " << fi << '\n'; })(hello("zhanggggggggg"));
+//   capy::run_async(pool.get_executor(), [](std::string ft) { std::cout << "other str: " << ft << '\n';
+//   })(hello("hao"));
+
+//   pool.join();
+//   return 0;
+// }
+
 int main() {
   capy::thread_pool pool(1);
 

@@ -15,7 +15,5 @@ set(BOOST_CAPY_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 set(BOOST_CAPY_BUILD_BENCH OFF CACHE BOOL "" FORCE)
 FetchContent_MakeAvailable(capy)
 
-add_executable(hello_coro hello_coro.cpp)
-add_executable(hello hello.cpp)
-target_link_libraries(hello PRIVATE Boost::capy)
+add_executable(hello_coro 1-hello_coro.cpp)
 target_link_libraries(hello_coro PRIVATE Boost::capy)
