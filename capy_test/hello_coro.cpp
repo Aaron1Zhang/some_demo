@@ -1,0 +1,26 @@
+#include <boost/capy/ex/run_async.hpp>
+#include <boost/capy/ex/thread_pool.hpp>
+#include <boost/capy/task.hpp>
+#include <iostream>
+
+namespace capy = boost::capy;
+
+// A coroutine that returns a value
+capy::task<int> answer() { co_return 42; }
+
+// A coroutine that awaits another coroutine
+capy::task<void> greet() {
+  int n = co_await answer();
+  std::cout << "The answer is " << n << "\n";
+}
+
+int main() {
+  capy::thread_pool pool(1);
+
+  // Start the coroutine on the pool's executor
+  capy::run_async(pool.get_executor())(greet());
+
+  // join() waits for outstanding work to complete; the pool
+  // destructor does not wait, and abandons any work still queued
+  pool.join();
+}
